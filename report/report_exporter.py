@@ -576,6 +576,39 @@ class ReportExporter:
                 for v in d["수익률 (%)"]]
         return '<div class="scroll">' + d.to_html(index=False, escape=False, border=0) + "</div>"
 
+    # 휴대폰: 차트를 누르고 있는 동안만 호버 박스를 보여주고, 손을 떼면 지움.
+    # Plotly 기본 동작은 누르는 동안 '드래그 중'(_dragging)이라 표시를 막다가 손을 떼면 탭으로 보고
+    # 박스를 띄우는데, 터치엔 마우스아웃이 없어 계속 남음 → 누를 때 직접 띄우고 뗄 때 unhover.
+    # 뗀 뒤 늦게 뜨는 표시(Plotly 지연분·브라우저가 흉내 낸 마우스 이벤트)는 이벤트에서 바로 지움.
+    _TOUCH_JS = """<script>(function () {
+  if (!window.Plotly || !matchMedia('(pointer: coarse)').matches) return;
+  var touching = null;
+  var showAt = function (gd, t) {
+    var r = gd.getBoundingClientRect(), s = gd._fullLayout._size;
+    Plotly.Fx.hover(gd, { xpx: t.clientX - r.left - s.l, ypx: t.clientY - r.top - s.t },
+                    gd._fullLayout._subplots.cartesian);
+  };
+  document.addEventListener('touchstart', function (e) {
+    touching = e.target.closest('.js-plotly-plot');
+    if (!touching) return;
+    touching._dragging = false;
+    showAt(touching, e.touches[0]);
+  }, { passive: true });
+  document.addEventListener('touchmove', function (e) {
+    if (touching) showAt(touching, e.touches[0]);
+  }, { passive: true });
+  var release = function () { var gd = touching; touching = null; if (gd) Plotly.Fx.unhover(gd); };
+  document.addEventListener('touchend', release, { passive: true });
+  document.addEventListener('touchcancel', release, { passive: true });
+  document.querySelectorAll('.js-plotly-plot').forEach(function (gd) {
+    var clearLate = function () {
+      if (touching !== gd) setTimeout(function () { if (touching !== gd) Plotly.Fx.unhover(gd); }, 60);
+    };
+    gd.on('plotly_hover', clearLate);
+    gd.on('plotly_click', clearLate);
+  });
+})();</script>"""
+
     def save_html(self, filename: str, sections: list[tuple[str, pd.DataFrame, str | None]]) -> None:
         """[(제목, DataFrame, 차트 종류), ...] 를 한 페이지 HTML 로 저장합니다.
         차트 종류: "ichimoku" / "bollinger" / None(표만)"""
@@ -613,6 +646,7 @@ class ReportExporter:
 <title>S&amp;P500 Scanner</title><style>
 :root{{--bg:#0d1117;--surface:#161b22;--border:#21262d;--accent:#00d4ff;--text:#c9d1d9;--muted:#8b949e;--up:#3fb950;--down:#f85149;--font:'Inter','Nanum Gothic',sans-serif}}
 *{{box-sizing:border-box}}
+html{{-webkit-tap-highlight-color:transparent}}
 body{{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 var(--font)}}
 header{{padding:20px 16px 12px;border-bottom:1px solid var(--border)}}
 h1{{margin:0;font-size:20px;color:var(--accent)}}header p{{margin:4px 0 0;color:var(--muted);font-size:12px}}
@@ -637,7 +671,7 @@ td:first-child,th:first-child{{text-align:left}}a{{color:var(--accent);font-weig
 td:nth-child(2),th:nth-child(2),td:nth-child(3),th:nth-child(3){{text-align:left;color:var(--muted);max-width:200px;overflow:hidden;text-overflow:ellipsis}}
 </style></head><body><header><h1>S&amp;P500 Scanner</h1>
 <p>{self.today_str} · {datetime.now().strftime("%H:%M")} 생성 · 차트: 최근 120봉 · 녹색·적색 구름=일목(상승·하락) · 노란선=기준선 · 점선=돌파 기준선 · 볼린저: 하늘색=80이평±1σ/2σ, 노란선=5이평</p></header>
-<nav>{"".join(nav)}</nav>{"".join(body)}</body></html>"""
+<nav>{"".join(nav)}</nav>{"".join(body)}{self._TOUCH_JS}</body></html>"""
         with open(filename, "w", encoding="utf-8") as f:
             f.write(page)
         print(f"🌐 HTML 저장 완료: {filename} (차트 {sum(1 for v in cache.values() if v)}개)")
